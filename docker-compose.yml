@@ -1,0 +1,51 @@
+services:
+  logitrans-db:
+    image: postgres:17
+    container_name: logitrans_postgres
+    
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_NAME:-logitrans_db}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-1234}
+      TZ: Europe/Moscow
+      PGTZ: Europe/Moscow
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-logitrans_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - logitrans-network
+
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: logitrans_pgadmin
+    restart: always
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@logitrans.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-1234}
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+    depends_on:
+      logitrans-db:
+        condition: service_healthy
+    networks:
+      - logitrans-network
+
+volumes:
+  pgdata:
+  pgadmin-data:
+
+networks:
+  logitrans-network:
+    driver: bridge
