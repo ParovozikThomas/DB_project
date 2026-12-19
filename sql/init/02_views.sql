@@ -1,5 +1,4 @@
-DROP VIEW IF EXISTS v_route_efficiency CASCADE;
-CREATE VIEW v_route_efficiency AS
+CREATE OR REPLACE VIEW v_route_efficiency AS
 SELECT 
     r.route_id,
     r.name AS route_name,
@@ -39,8 +38,7 @@ GROUP BY
 COMMENT ON VIEW v_route_efficiency IS 
     'Эффективность маршрутов: среднее время доставки, расход топлива, стоимость для каждого маршрута';
 
-DROP VIEW IF EXISTS v_driver_workload CASCADE;
-CREATE VIEW v_driver_workload AS
+CREATE OR REPLACE VIEW v_driver_workload AS
 SELECT 
     d.driver_id,
     d.full_name AS driver_name,
@@ -90,19 +88,7 @@ GROUP BY
 COMMENT ON VIEW v_driver_workload IS 
     'Загруженность водителей: количество рейсов и общее расстояние для каждого водителя за последний месяц';
 
-DROP VIEW IF EXISTS v_optimal_order_truck_assignment CASCADE;
-CREATE VIEW v_optimal_order_truck_assignment AS
--- Распределение заказов по свободным грузовикам: ОДИН грузовик - НЕ БОЛЕЕ ОДНОГО заказа.
--- Алгоритм: жадный последовательный (рекурсивный CTE).
---   1) заказы упорядочиваются: срочные первыми, затем по дедлайну доставки;
---   2) каждый заказ по очереди получает самый экономичный по топливу из ещё
---      не занятых грузовиков, подходящих по грузоподъёмности и объёму кузова;
---   3) занятые грузовики переносятся в массив used и исключаются на следующих шагах.
--- Расход топлива считается по расстоянию подобранного маршрута и размеру грузовика
--- (fn_estimate_fuel), время в пути - по плановой длительности маршрута с учётом
--- коэффициента пробок на текущий час (fn_traffic_factor).
--- Это эвристика: она гарантирует допустимость (нет повторов, вес/объём соблюдены),
--- но не глобальный минимум - для него нужен венгерский алгоритм (задача о назначениях).
+CREATE OR REPLACE VIEW v_optimal_order_truck_assignment AS
 WITH RECURSIVE
 pending_orders AS (
     SELECT
