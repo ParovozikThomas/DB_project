@@ -83,92 +83,48 @@ INSERT INTO driver_licenses (driver_id, category_code) VALUES
 (7, 'C'), (7, 'CE'),
 (8, 'C');
 
+-- Рейсы без random(): результат не зависит ни от даты, ни от запуска.
+-- Все рейсы «фоновых» групп стартуют в окне последних 30 суток (i-й рейс: -30д + i дней).
+-- Длительность = плановая * 1.5 (превышение 50%), кроме маршрута 5 (плановая * 0.9).
+-- Благодаря этому маршрут 5 заведомо НЕ превышает порог 30%, остальные - превышают.
 DO $$
-DECLARE v_trip_id INTEGER; i INTEGER;
+DECLARE
+    v_trip_id INTEGER;
+    v_grp RECORD;
+    i INTEGER;
 BEGIN
-    FOR i IN 1..10 LOOP
-        INSERT INTO trips (route_id, truck_id, driver_id, start_time, planned_end_time, actual_end_time, fuel_consumed_liters, trip_status)
-        SELECT (i % 10) + 1, ((i % 5) + 1), 1,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL - (random() * 12 || ' hours')::INTERVAL,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            150.00 + random() * 100, 'завершен';
-        GET DIAGNOSTICS v_trip_id = ROW_COUNT;
-        IF v_trip_id IS NOT NULL AND v_trip_id > 0 THEN
-            INSERT INTO orders (client_id, tariff_id, pickup_address, delivery_address, cargo_weight_kg, cargo_volume_m3, required_delivery_time, is_urgent, status, created_at)
-            VALUES (1, 1, 'Москва, Склад Центральный', 'Санкт-Петербург', 5000.00 + i * 100, 20.00, CURRENT_TIMESTAMP + '7 days', FALSE, 'создан', CURRENT_TIMESTAMP - INTERVAL '30 days' + (i || ' days')::INTERVAL);
-            INSERT INTO trip_orders (trip_id, order_id) VALUES (v_trip_id, (SELECT MAX(order_id) FROM orders));
-        END IF;
-    END LOOP;
-END $$;
+    -- (водитель, число рейсов, делитель для грузовика, смещение грузовика)
+    FOR v_grp IN
+        SELECT * FROM (VALUES (1,10,5,1), (2,8,5,3), (3,12,5,1), (5,6,5,2), (7,25,5,1), (4,15,5,1))
+            AS g(driver_id, trips_cnt, truck_mod, truck_add)
+    LOOP
+        FOR i IN 1..v_grp.trips_cnt LOOP
+            INSERT INTO trips (route_id, truck_id, driver_id, start_time, planned_end_time,
+                               actual_end_time, fuel_consumed_liters, trip_status)
+            SELECT r.route_id, (i % v_grp.truck_mod) + v_grp.truck_add, v_grp.driver_id,
+                   s.start_ts,
+                   s.start_ts + make_interval(mins => r.planned_duration_min),
+                   s.start_ts + make_interval(mins => ROUND(r.planned_duration_min *
+                                    CASE WHEN r.route_id = 5 THEN 0.9 ELSE 1.5 END)::int),
+                   150.00 + (i * 7) % 100,
+                   'завершен'
+            FROM routes r
+            CROSS JOIN LATERAL (
+                SELECT (CURRENT_TIMESTAMP - INTERVAL '30 days')
+                       + make_interval(days => i) - make_interval(hours => (i % 7))) AS s(start_ts)
+            WHERE r.route_id = (i % 10) + 1
+            RETURNING trip_id INTO v_trip_id;
 
-DO $$
-DECLARE v_trip_id INTEGER; i INTEGER;
-BEGIN
-    FOR i IN 1..8 LOOP
-        INSERT INTO trips (route_id, truck_id, driver_id, start_time, planned_end_time, actual_end_time, fuel_consumed_liters, trip_status)
-        SELECT (i % 10) + 1, ((i % 5) + 3), 2,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL - (random() * 12 || ' hours')::INTERVAL,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            150.00 + random() * 100, 'завершен';
-        GET DIAGNOSTICS v_trip_id = ROW_COUNT;
-    END LOOP;
-END $$;
-
-DO $$
-DECLARE v_trip_id INTEGER; i INTEGER;
-BEGIN
-    FOR i IN 1..12 LOOP
-        INSERT INTO trips (route_id, truck_id, driver_id, start_time, planned_end_time, actual_end_time, fuel_consumed_liters, trip_status)
-        SELECT (i % 10) + 1, ((i % 5) + 1), 3,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL - (random() * 12 || ' hours')::INTERVAL,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            150.00 + random() * 100, 'завершен';
-        GET DIAGNOSTICS v_trip_id = ROW_COUNT;
-    END LOOP;
-END $$;
-
-DO $$
-DECLARE v_trip_id INTEGER; i INTEGER;
-BEGIN
-    FOR i IN 1..6 LOOP
-        INSERT INTO trips (route_id, truck_id, driver_id, start_time, planned_end_time, actual_end_time, fuel_consumed_liters, trip_status)
-        SELECT (i % 10) + 1, ((i % 5) + 2), 5,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL - (random() * 12 || ' hours')::INTERVAL,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            150.00 + random() * 100, 'завершен';
-        GET DIAGNOSTICS v_trip_id = ROW_COUNT;
-    END LOOP;
-END $$;
-
-DO $$
-DECLARE v_trip_id INTEGER; i INTEGER;
-BEGIN
-    FOR i IN 1..25 LOOP
-        INSERT INTO trips (route_id, truck_id, driver_id, start_time, planned_end_time, actual_end_time, fuel_consumed_liters, trip_status)
-        SELECT (i % 10) + 1, ((i % 5) + 1), 7,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL - (random() * 12 || ' hours')::INTERVAL,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            150.00 + random() * 100, 'завершен';
-        GET DIAGNOSTICS v_trip_id = ROW_COUNT;
-    END LOOP;
-END $$;
-
-DO $$
-DECLARE v_trip_id INTEGER; i INTEGER;
-BEGIN
-    FOR i IN 1..15 LOOP
-        INSERT INTO trips (route_id, truck_id, driver_id, start_time, planned_end_time, actual_end_time, fuel_consumed_liters, trip_status)
-        SELECT (i % 10) + 1, ((i % 5) + 1), 4,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL - (random() * 12 || ' hours')::INTERVAL,
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            (CURRENT_TIMESTAMP - INTERVAL '30 days') + (i || ' days')::INTERVAL + (random() * 12 || ' hours')::INTERVAL + '4 hours',
-            150.00 + random() * 100, 'завершен';
-        GET DIAGNOSTICS v_trip_id = ROW_COUNT;
+            -- к каждому рейсу водителя 1 привязан свой заказ
+            IF v_grp.driver_id = 1 THEN
+                INSERT INTO orders (client_id, tariff_id, pickup_address, delivery_address, cargo_weight_kg,
+                                    cargo_volume_m3, required_delivery_time, is_urgent, status, created_at)
+                VALUES (1, 1, 'Москва, Склад Центральный', 'Санкт-Петербург', 5000.00 + i * 100, 20.00,
+                        CURRENT_TIMESTAMP + INTERVAL '7 days', FALSE, 'создан',
+                        CURRENT_TIMESTAMP - INTERVAL '30 days' + make_interval(days => i));
+                INSERT INTO trip_orders (trip_id, order_id) VALUES (v_trip_id, (SELECT MAX(order_id) FROM orders));
+            END IF;
+        END LOOP;
     END LOOP;
 END $$;
 

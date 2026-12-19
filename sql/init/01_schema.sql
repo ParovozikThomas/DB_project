@@ -133,3 +133,69 @@ CREATE TABLE trip_orders (
     unloaded_at TIMESTAMP,
     PRIMARY KEY (trip_id, order_id)
 );
+
+
+-- ============================================================
+-- Служебные функции (используются представлениями и процедурами)
+-- ============================================================
+
+-- Коэффициент пробок по часу начала рейса.
+--   утренний час пик 08:00-10:59 и вечерний 17:00-19:59 -> 1.3 (дольше)
+--   ночь 22:00-05:59                                     -> 0.8 (быстрее)
+--   остальное время                                      -> 1.0
+-- Ночной интервал пересекает полночь, поэтому условие записано через OR
+-- (BETWEEN 22 AND 6 не выполняется никогда, т.к. 22 > 6).
+CREATE OR REPLACE FUNCTION fn_traffic_factor(p_ts TIMESTAMP)
+RETURNS NUMERIC
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT CASE
+        WHEN EXTRACT(HOUR FROM p_ts) BETWEEN 8 AND 10  THEN 1.3
+        WHEN EXTRACT(HOUR FROM p_ts) BETWEEN 17 AND 19 THEN 1.3
+        WHEN EXTRACT(HOUR FROM p_ts) >= 22
+          OR EXTRACT(HOUR FROM p_ts) < 6               THEN 0.8
+        ELSE 1.0
+    END::NUMERIC;
+$$;
+
+COMMENT ON FUNCTION fn_traffic_factor(TIMESTAMP) IS
+    'Коэффициент пробок по часу суток: час пик 1.3, ночь (22:00-05:59) 0.8, иначе 1.0';
+
+-- Подбор маршрута под заказ: сначала прямое направление, затем обратное.
+-- Возвращает NULL, если подходящего маршрута нет. ORDER BY делает выбор детерминированным.
+CREATE OR REPLACE FUNCTION fn_match_route(p_pickup TEXT, p_delivery TEXT)
+RETURNS INT
+LANGUAGE sql
+STABLE
+AS $$
+    SELECT rt.route_id
+    FROM routes rt
+    WHERE (LOWER(rt.origin_point) LIKE '%' || LOWER(p_pickup) || '%'
+           AND LOWER(rt.destination_point) LIKE '%' || LOWER(p_delivery) || '%')
+       OR (LOWER(rt.origin_point) LIKE '%' || LOWER(p_delivery) || '%'
+           AND LOWER(rt.destination_point) LIKE '%' || LOWER(p_pickup) || '%')
+    ORDER BY rt.route_id
+    LIMIT 1;
+$$;
+
+COMMENT ON FUNCTION fn_match_route(TEXT, TEXT) IS
+    'Маршрут, соответствующий адресам загрузки/выгрузки заказа (NULL, если не найден)';
+
+-- Оценка расхода топлива, л: (18 л/100км + 0.5 л/100км на тонну грузоподъёмности)
+-- с надбавкой до +25% за загрузку кузова. Чем крупнее грузовик, тем больше расход,
+-- поэтому «лишний» запас по грузоподъёмности стоит денег.
+CREATE OR REPLACE FUNCTION fn_estimate_fuel(
+    p_distance_km NUMERIC, p_payload_kg NUMERIC, p_cargo_kg NUMERIC)
+RETURNS NUMERIC
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT ROUND(
+        p_distance_km / 100.0
+        * (18 + 0.5 * p_payload_kg / 1000.0)
+        * (1 + 0.25 * LEAST(p_cargo_kg / NULLIF(p_payload_kg, 0), 1)), 2);
+$$;
+
+COMMENT ON FUNCTION fn_estimate_fuel(NUMERIC, NUMERIC, NUMERIC) IS
+    'Оценка расхода топлива (л) для грузовика заданной грузоподъёмности на заданное расстояние';

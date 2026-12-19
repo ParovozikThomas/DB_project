@@ -50,10 +50,10 @@ DO $$
 DECLARE v_urgent_order_count INTEGER;
 BEGIN
     EXECUTE 'SELECT COUNT(*) FROM v_optimal_order_truck_assignment ooa INNER JOIN orders o ON o.order_id = ooa.order_id WHERE o.is_urgent = TRUE' INTO v_urgent_order_count;
-    IF v_urgent_order_count IS NOT NULL THEN
-        RAISE NOTICE '[PASSED] V3-05: Срочные заказы присутствуют в оптимизации';
+    IF v_urgent_order_count > 0 THEN
+        RAISE NOTICE '[PASSED] V3-05: Срочные заказы присутствуют в оптимизации (%)', v_urgent_order_count;
     ELSE
-        RAISE NOTICE '[INFO] V3-05: Срочные заказы отсутствуют в назначениях';
+        RAISE NOTICE '[FAILED] V3-05: Срочные заказы отсутствуют в назначениях';
     END IF;
 END $$;
 
@@ -76,6 +76,30 @@ BEGIN
         RAISE NOTICE '[PASSED] V3-07: optimization_score определён для всех строк (0 NULL)';
     ELSE
         RAISE NOTICE '[FAILED] V3-07: Найдено % NULL optimization_score', v_null_count;
+    END IF;
+END $$;
+
+DO $$
+DECLARE v_dup INTEGER; v_assigned INTEGER; v_free INTEGER;
+BEGIN
+    EXECUTE 'SELECT COUNT(*) - COUNT(DISTINCT truck_id), COUNT(*) FROM v_optimal_order_truck_assignment' INTO v_dup, v_assigned;
+    SELECT COUNT(*) INTO v_free FROM trucks WHERE status = 'свободен';
+    IF v_dup = 0 AND v_assigned <= v_free THEN
+        RAISE NOTICE '[PASSED] V3-08: каждый грузовик предложен не более чем одному заказу (назначений % при свободных грузовиках %)', v_assigned, v_free;
+    ELSE
+        RAISE NOTICE '[FAILED] V3-08: дублей грузовиков %, назначений %, свободных грузовиков %', v_dup, v_assigned, v_free;
+    END IF;
+END $$;
+
+DO $$
+DECLARE v_first_urgent BOOLEAN; v_urgent INTEGER;
+BEGIN
+    EXECUTE 'SELECT COUNT(*) FROM v_optimal_order_truck_assignment WHERE is_urgent' INTO v_urgent;
+    EXECUTE 'SELECT is_urgent FROM v_optimal_order_truck_assignment LIMIT 1' INTO v_first_urgent;
+    IF v_urgent = 0 OR v_first_urgent THEN
+        RAISE NOTICE '[PASSED] V3-09: срочные заказы обслуживаются первыми (срочных в плане: %)', v_urgent;
+    ELSE
+        RAISE NOTICE '[FAILED] V3-09: первым в плане идёт несрочный заказ при наличии срочных (%)', v_urgent;
     END IF;
 END $$;
 

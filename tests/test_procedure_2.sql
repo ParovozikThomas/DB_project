@@ -16,7 +16,11 @@ BEGIN
         RAISE NOTICE '[FAILED] P2-01: sp_auto_plan_routes вернула NULL';
     END IF;
     IF v_assigned > 0 THEN
-        UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+        DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
+    DELETE FROM trips WHERE trip_status = 'запланирован';
+    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
     END IF;
 END $$;
 
@@ -43,7 +47,11 @@ BEGIN
     ELSE
         RAISE NOTICE '[FAILED] P2-02: Статус заказов не изменился';
     END IF;
+    DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
+    DELETE FROM trips WHERE trip_status = 'запланирован';
     UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
 END $$;
 
 DO $$
@@ -62,8 +70,11 @@ BEGIN
     ELSE
         RAISE NOTICE '[INFO] P2-03: Нет назначений';
     END IF;
-    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
+    DELETE FROM trips WHERE trip_status = 'запланирован';
     UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
 END $$;
 
 DO $$
@@ -85,6 +96,9 @@ BEGIN
     END IF;
     DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
     DELETE FROM trips WHERE trip_status = 'запланирован';
+    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
 END $$;
 
 DO $$
@@ -96,13 +110,16 @@ DECLARE
 BEGIN
     CALL sp_auto_plan_routes(v_assigned, v_failed, v_results);
     IF v_results IS NOT NULL AND jsonb_array_length(v_results) > 0 THEN
-        v_first_item := jsonb_array_element(v_results, 0);
+        SELECT x.item INTO v_first_item
+        FROM jsonb_array_elements(v_results) AS x(item)
+        WHERE x.item->>'action' = 'assigned'
+        LIMIT 1;
         v_has_trip_id := EXISTS (SELECT 1 WHERE 'trip_id' = ANY(SELECT jsonb_object_keys(v_first_item)));
         v_has_order_id := EXISTS (SELECT 1 WHERE 'order_id' = ANY(SELECT jsonb_object_keys(v_first_item)));
         v_has_truck_id := EXISTS (SELECT 1 WHERE 'truck_id' = ANY(SELECT jsonb_object_keys(v_first_item)));
         v_has_route_id := EXISTS (SELECT 1 WHERE 'route_id' = ANY(SELECT jsonb_object_keys(v_first_item)));
         v_has_action := EXISTS (SELECT 1 WHERE 'action' = ANY(SELECT jsonb_object_keys(v_first_item)));
-        IF v_has_trip_id AND v_has_order_id AND v_has_truck_id AND v_has_route_id AND v_has_action THEN
+        IF v_first_item IS NOT NULL AND v_has_trip_id AND v_has_order_id AND v_has_truck_id AND v_has_route_id AND v_has_action THEN
             RAISE NOTICE '[PASSED] P2-05: JSONB результат содержит все поля';
         ELSE
             RAISE NOTICE '[FAILED] P2-05: JSONB результат неполный. trip_id=% order_id=% truck_id=% route_id=% action=%',
@@ -111,10 +128,11 @@ BEGIN
     ELSE
         RAISE NOTICE '[INFO] P2-05: Нет результатов';
     END IF;
-    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
-    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
     DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
     DELETE FROM trips WHERE trip_status = 'запланирован';
+    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
 END $$;
 
 DO $$
@@ -129,10 +147,11 @@ BEGIN
     ELSE
         RAISE NOTICE '[INFO] P2-06: Срочные заказы отсутствуют';
     END IF;
-    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
-    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
     DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
     DELETE FROM trips WHERE trip_status = 'запланирован';
+    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
 END $$;
 
 DO $$
@@ -151,10 +170,105 @@ BEGIN
     ELSE
         RAISE NOTICE '[INFO] P2-07: Пустой результат';
     END IF;
-    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
-    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
     DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
     DELETE FROM trips WHERE trip_status = 'запланирован';
+    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
+END $$;
+
+-- P2-08: коэффициент пробок, в т.ч. ночной интервал через полночь (раньше BETWEEN 22 AND 6 не срабатывал никогда)
+DO $$
+DECLARE
+    v_bad TEXT := '';
+    v_case RECORD;
+BEGIN
+    FOR v_case IN
+        SELECT * FROM (VALUES
+            ('2026-01-15 22:00', 0.8), ('2026-01-15 23:30', 0.8), ('2026-01-15 00:00', 0.8),
+            ('2026-01-15 03:00', 0.8), ('2026-01-15 05:59', 0.8),
+            ('2026-01-15 06:00', 1.0), ('2026-01-15 07:59', 1.0), ('2026-01-15 12:00', 1.0), ('2026-01-15 21:59', 1.0),
+            ('2026-01-15 08:00', 1.3), ('2026-01-15 10:30', 1.3), ('2026-01-15 17:00', 1.3), ('2026-01-15 19:45', 1.3)
+        ) AS c(ts, expected)
+    LOOP
+        IF fn_traffic_factor(v_case.ts::timestamp) <> v_case.expected THEN
+            v_bad := v_bad || v_case.ts || ' ';
+        END IF;
+    END LOOP;
+    IF v_bad = '' THEN
+        RAISE NOTICE '[PASSED] P2-08: fn_traffic_factor: ночь 0.8, час пик 1.3, остальное 1.0';
+    ELSE
+        RAISE NOTICE '[FAILED] P2-08: неверный коэффициент пробок для: %', v_bad;
+    END IF;
+END $$;
+
+-- P2-09: процедура не нарушает лимит часов и права; один водитель - не более одного рейса за запуск
+DO $$
+DECLARE
+    v_assigned INTEGER; v_failed INTEGER; v_results JSONB;
+    v_over INTEGER; v_no_license INTEGER; v_dup_driver INTEGER; v_dup_truck INTEGER;
+BEGIN
+    CALL sp_auto_plan_routes(v_assigned, v_failed, v_results);
+    SELECT COUNT(*) INTO v_over FROM drivers WHERE current_weekly_hours > max_weekly_hours;
+    SELECT COUNT(*) INTO v_no_license
+    FROM trips t
+    JOIN trucks tr ON tr.truck_id = t.truck_id
+    WHERE t.trip_status = 'запланирован'
+      AND NOT EXISTS (SELECT 1 FROM driver_licenses dl
+                      WHERE dl.driver_id = t.driver_id AND dl.category_code = tr.required_license_cat);
+    SELECT COUNT(*) - COUNT(DISTINCT driver_id) INTO v_dup_driver FROM trips WHERE trip_status = 'запланирован';
+    SELECT COUNT(*) - COUNT(DISTINCT truck_id)  INTO v_dup_truck  FROM trips WHERE trip_status = 'запланирован';
+    IF v_assigned > 0 AND v_over = 0 AND v_no_license = 0 AND v_dup_driver = 0 AND v_dup_truck = 0 THEN
+        RAISE NOTICE '[PASSED] P2-09: назначено %, лимит часов и права соблюдены, водители/грузовики без дублей', v_assigned;
+    ELSE
+        RAISE NOTICE '[FAILED] P2-09: assigned=%, превышение часов=%, без прав=%, дубли водителей=%, дубли грузовиков=%',
+            v_assigned, v_over, v_no_license, v_dup_driver, v_dup_truck;
+    END IF;
+    DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
+    DELETE FROM trips WHERE trip_status = 'запланирован';
+    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
+END $$;
+
+-- P2-10: водитель выбирается по рейтингу (а не «первый по id») - первым назначением получает водитель 7 (4.95)
+DO $$
+DECLARE
+    v_assigned INTEGER; v_failed INTEGER; v_results JSONB; v_driver INTEGER;
+BEGIN
+    CALL sp_auto_plan_routes(v_assigned, v_failed, v_results);
+    SELECT (e->>'driver_id')::int INTO v_driver
+    FROM jsonb_array_elements(v_results) AS e WHERE e->>'action' = 'assigned' LIMIT 1;
+    IF v_driver = 7 THEN
+        RAISE NOTICE '[PASSED] P2-10: первому заказу назначен лучший по рейтингу водитель (id=7)';
+    ELSE
+        RAISE NOTICE '[FAILED] P2-10: ожидался водитель 7 (рейтинг 4.95), получен %', v_driver;
+    END IF;
+    DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
+    DELETE FROM trips WHERE trip_status = 'запланирован';
+    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
+END $$;
+
+-- P2-11: водитель, выработавший недельный лимит, не назначается
+DO $$
+DECLARE
+    v_assigned INTEGER; v_failed INTEGER; v_results JSONB; v_cnt INTEGER;
+BEGIN
+    UPDATE drivers SET current_weekly_hours = max_weekly_hours WHERE driver_id = 7;
+    CALL sp_auto_plan_routes(v_assigned, v_failed, v_results);
+    SELECT COUNT(*) INTO v_cnt FROM trips WHERE trip_status = 'запланирован' AND driver_id = 7;
+    IF v_cnt = 0 AND v_assigned > 0 THEN
+        RAISE NOTICE '[PASSED] P2-11: водитель 7 с исчерпанным лимитом часов не назначен (остальных назначено: %)', v_assigned;
+    ELSE
+        RAISE NOTICE '[FAILED] P2-11: водитель 7 получил % рейс(ов) при исчерпанном лимите', v_cnt;
+    END IF;
+    DELETE FROM trip_orders WHERE trip_id IN (SELECT trip_id FROM trips WHERE trip_status = 'запланирован');
+    DELETE FROM trips WHERE trip_status = 'запланирован';
+    UPDATE orders SET status = 'создан' WHERE status = 'распределен';
+    UPDATE trucks SET status = 'свободен' WHERE status = 'в рейсе';
+    UPDATE drivers SET current_weekly_hours = 0;
 END $$;
 
 \echo ''

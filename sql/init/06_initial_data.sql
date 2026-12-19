@@ -152,7 +152,7 @@ SELECT
                          'Александрович', 'Николаевич', 'Юрьевич', 'Михайлович',
                          'Владимирович', 'Алексеевна', 'Сергеевна', 'Павловна'])[1 + ((g / 7) % 12)],
     1 + ((g * 11) % 30),
-    ROUND((3.6 + ((g * 7) % 14) * 0.1)::numeric, 2),
+    ROUND((3.6 + ((g * 11) % 14) * 0.1)::numeric, 2),
     CASE WHEN g % 10 = 0 THEN 44
          WHEN g % 10 = 5 THEN 36
          ELSE 40
@@ -325,6 +325,37 @@ FROM (
         FROM generate_series(1, 600) AS g
     ) raw
 ) s;
+
+
+-- Демо для запроса 1 (водители с рейтингом > 4.5 и более чем 20 рейсами за последние 30 суток).
+-- Три водителя с высоким рейтингом получают 22 / 26 / 31 завершённый рейс, равномерно
+-- распределённые по последним ~28 суткам (даты считаются от CURRENT_TIMESTAMP, поэтому
+-- результат не зависит от дня запуска).
+INSERT INTO trips (trip_id, route_id, truck_id, driver_id, start_time,
+                   planned_end_time, actual_end_time, fuel_consumed_liters, trip_status)
+SELECT
+    (SELECT MAX(trip_id) FROM trips) + ROW_NUMBER() OVER (ORDER BY d.driver_id, n),
+    1 + ((d.driver_id * 5 + n) % 110),
+    1 + ((d.driver_id + n) % 9),
+    d.driver_id,
+    st.start_ts,
+    st.start_ts + make_interval(mins => r.planned_duration_min),
+    st.start_ts + make_interval(mins => r.planned_duration_min),
+    ROUND(r.distance_km * 0.32, 2),
+    'завершен'
+FROM (
+    SELECT driver_id, (ARRAY[22, 26, 31])[rk] AS cnt
+    FROM (
+        SELECT driver_id, ROW_NUMBER() OVER (ORDER BY driver_id) AS rk
+        FROM drivers WHERE rating > 4.5
+    ) x
+    WHERE rk <= 3
+) d
+CROSS JOIN LATERAL generate_series(1, d.cnt) AS n
+JOIN routes r ON r.route_id = 1 + ((d.driver_id * 5 + n) % 110)
+CROSS JOIN LATERAL (
+    SELECT CURRENT_TIMESTAMP - make_interval(hours => 40 + (n * 620 / d.cnt)) AS start_ts
+) st;
 
 
 INSERT INTO trip_orders (trip_id, order_id, loaded_at, unloaded_at)
