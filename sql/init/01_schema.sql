@@ -41,7 +41,7 @@ CREATE TABLE warehouses (
     max_capacity_m3 NUMERIC(8, 2) NOT NULL CHECK (max_capacity_m3 > 0)
 );
 
--- дорожные коридоры и их базовые характеристики
+
 CREATE TABLE routes (
     route_id SERIAL PRIMARY KEY,
     name VARCHAR(150) NOT NULL,
@@ -58,7 +58,7 @@ CREATE TABLE trucks (
     brand VARCHAR(50) NOT NULL,
     payload_capacity_kg NUMERIC(8, 2) NOT NULL CHECK (payload_capacity_kg > 0),
     cargo_volume_m3 NUMERIC(6, 2) NOT NULL CHECK (cargo_volume_m3 > 0),
-    status VARCHAR(20) NOT NULL DEFAULT 'свободен' 
+    status VARCHAR(20) NOT NULL DEFAULT 'свободен'
         CHECK (status IN ('свободен', 'в рейсе', 'на обслуживании')),
     required_license_cat VARCHAR(5) NOT NULL REFERENCES license_categories(category_code) ON DELETE RESTRICT
 );
@@ -102,14 +102,14 @@ CREATE TABLE cargo_insurances (
     is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
--- журнал движения через склады
+
 CREATE TABLE warehouse_operations (
     operation_id SERIAL PRIMARY KEY,
     warehouse_id INT NOT NULL REFERENCES warehouses(warehouse_id),
     order_id INT NOT NULL REFERENCES orders(order_id) ON DELETE CASCADE,
     arrival_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     departure_time TIMESTAMP,
-    status VARCHAR(30) NOT NULL DEFAULT 'на складе' 
+    status VARCHAR(30) NOT NULL DEFAULT 'на складе'
         CHECK (status IN ('на складе', 'убыл', 'утерян/поврежден'))
 );
 

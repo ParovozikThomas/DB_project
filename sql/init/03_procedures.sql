@@ -1,3 +1,139 @@
+DROP PROCEDURE IF EXISTS sp_check_trip_assignment(INT, INT, INT, INT);
+
+CREATE OR REPLACE PROCEDURE sp_check_trip_assignment(
+    IN p_driver_id INT,
+    IN p_truck_id INT,
+    IN p_order_id INT,
+    IN p_route_id INT,
+    OUT o_can_assign BOOLEAN,
+    OUT o_result TEXT
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_driver drivers%ROWTYPE;
+    v_truck trucks%ROWTYPE;
+    v_order orders%ROWTYPE;
+    v_route routes%ROWTYPE;
+    v_planned_hours NUMERIC := 0;
+BEGIN
+
+    SELECT * INTO v_driver FROM drivers d WHERE d.driver_id = p_driver_id;
+    IF NOT FOUND THEN
+        o_can_assign := FALSE;
+        o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: водитель не найден (driver_id='
+                    || COALESCE(p_driver_id::text, 'NULL') || ')';
+        RAISE NOTICE '%', o_result;
+        RETURN;
+    END IF;
+
+    SELECT * INTO v_truck FROM trucks t WHERE t.truck_id = p_truck_id;
+    IF NOT FOUND THEN
+        o_can_assign := FALSE;
+        o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: грузовик не найден (truck_id='
+                    || COALESCE(p_truck_id::text, 'NULL') || ')';
+        RAISE NOTICE '%', o_result;
+        RETURN;
+    END IF;
+
+    SELECT * INTO v_order FROM orders o WHERE o.order_id = p_order_id;
+    IF NOT FOUND THEN
+        o_can_assign := FALSE;
+        o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: заказ не найден (order_id='
+                    || COALESCE(p_order_id::text, 'NULL') || ')';
+        RAISE NOTICE '%', o_result;
+        RETURN;
+    END IF;
+
+    IF p_route_id IS NOT NULL THEN
+        SELECT * INTO v_route FROM routes r WHERE r.route_id = p_route_id;
+        IF NOT FOUND THEN
+            o_can_assign := FALSE;
+            o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: маршрут не найден (route_id='
+                        || COALESCE(p_route_id::text, 'NULL') || ')';
+            RAISE NOTICE '%', o_result;
+            RETURN;
+        END IF;
+        v_planned_hours := ROUND(v_route.planned_duration_min / 60.0, 2);
+    END IF;
+
+
+    IF v_truck.status <> 'свободен' THEN
+        o_can_assign := FALSE;
+        o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: грузовик не свободен (номер '
+                    || v_truck.plate_number || ', статус: ' || v_truck.status || ')';
+        RAISE NOTICE '%', o_result;
+        RETURN;
+    END IF;
+
+
+    IF v_order.cargo_weight_kg > v_truck.payload_capacity_kg THEN
+        o_can_assign := FALSE;
+        o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: груз превышает грузоподъёмность (груз '
+                    || v_order.cargo_weight_kg || ' кг > грузовик '
+                    || v_truck.payload_capacity_kg || ' кг)';
+        RAISE NOTICE '%', o_result;
+        RETURN;
+    END IF;
+
+    IF v_order.cargo_volume_m3 > v_truck.cargo_volume_m3 THEN
+        o_can_assign := FALSE;
+        o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: груз превышает объём кузова (груз '
+                    || v_order.cargo_volume_m3 || ' м3 > грузовик '
+                    || v_truck.cargo_volume_m3 || ' м3)';
+        RAISE NOTICE '%', o_result;
+        RETURN;
+    END IF;
+
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM driver_licenses dl
+        WHERE dl.driver_id = v_driver.driver_id
+          AND dl.category_code = v_truck.required_license_cat
+    ) THEN
+        o_can_assign := FALSE;
+        o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: у водителя нет необходимой категории прав (требуется '
+                    || v_truck.required_license_cat || ', водитель '
+                    || v_driver.full_name || ')';
+        RAISE NOTICE '%', o_result;
+        RETURN;
+    END IF;
+
+
+    IF v_driver.current_weekly_hours + v_planned_hours
+           > v_driver.max_weekly_hours THEN
+        o_can_assign := FALSE;
+        o_result := 'НЕЛЬЗЯ НАЗНАЧИТЬ: превышен лимит рабочих часов водителя (занято '
+                    || v_driver.current_weekly_hours || ' ч + рейс '
+                    || v_planned_hours || ' ч > максимум '
+                    || v_driver.max_weekly_hours || ' ч в неделю)';
+        RAISE NOTICE '%', o_result;
+        RETURN;
+    END IF;
+
+
+    o_can_assign := TRUE;
+    o_result := 'можно назначить: водитель ' || v_driver.full_name
+                || ' (категория ' || v_truck.required_license_cat || '), грузовик '
+                || v_truck.plate_number || ', заказ №' || v_order.order_id
+                || ' (груз ' || v_order.cargo_weight_kg || ' кг / '
+                || v_order.cargo_volume_m3 || ' м3)'
+                || CASE WHEN p_route_id IS NOT NULL
+                        THEN ', маршрут «' || v_route.name || '» (' || v_planned_hours || ' ч)'
+                        ELSE '' END
+                || ', занятость водителя: ' || v_driver.current_weekly_hours
+                || ' ч из ' || v_driver.max_weekly_hours || ' ч в неделю';
+    RAISE NOTICE '%', o_result;
+END;
+$$;
+
+COMMENT ON PROCEDURE sp_check_trip_assignment(INT, INT, INT, INT) IS
+    'Проверка перед назначением рейса';
+
+-----------------------------------------------
+-----------------------------------------------
+
 DROP PROCEDURE IF EXISTS sp_auto_plan_routes();
 
 CREATE OR REPLACE PROCEDURE sp_auto_plan_routes(
@@ -10,6 +146,7 @@ AS $$
 DECLARE
     v_order_rec RECORD;
     v_truck_rec RECORD;
+    v_driver_id INTEGER;
     v_route_rec RECORD;
     v_new_trip_id INTEGER;
     v_assigned INTEGER := 0;
@@ -55,7 +192,8 @@ BEGIN
             tr.brand,
             tr.payload_capacity_kg,
             tr.cargo_volume_m3,
-            tr.status
+            tr.status,
+            tr.required_license_cat
         INTO v_truck_rec
         FROM trucks tr
         WHERE tr.status = 'свободен'
@@ -88,6 +226,13 @@ BEGIN
             v_results_arr := v_results_arr || v_result_item;
             CONTINUE;
         END IF;
+
+        SELECT d.driver_id INTO v_driver_id
+        FROM drivers d
+        INNER JOIN driver_licenses dl ON dl.driver_id = d.driver_id
+        WHERE dl.category_code = v_truck_rec.required_license_cat
+        ORDER BY d.driver_id
+        LIMIT 1;
 
         SELECT 
             rt.route_id,
@@ -160,7 +305,7 @@ BEGIN
         VALUES (
             v_route_rec.route_id,
             v_truck_rec.truck_id,
-            NULL,
+            v_driver_id,
             v_trip_start_time,
             v_trip_planned_end,
             'запланирован'

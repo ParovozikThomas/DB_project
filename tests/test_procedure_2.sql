@@ -1,5 +1,5 @@
 \echo '========================================'
-\echo '  TEST SUITE: PROCEDURES'
+\echo '  TEST SUITE: PROCEDURE 2'
 \echo '========================================'
 
 DO $$
@@ -23,17 +23,15 @@ END $$;
 DO $$
 DECLARE
     v_assigned INTEGER; v_failed INTEGER; v_results JSONB;
-    v_order_count_changed INTEGER; v_order_ids JSONB;
+    v_order_count_changed INTEGER; v_order_ids TEXT[];
 BEGIN
     SELECT COALESCE(
-        (SELECT jsonb_agg(order_id::text) FROM (SELECT order_id FROM orders WHERE status = 'создан' LIMIT 5) sub),
-        '[]'::jsonb
+        (SELECT array_agg(order_id::text) FROM (SELECT order_id FROM orders WHERE status = 'создан' LIMIT 5) sub),
+        ARRAY[]::TEXT[]
     ) INTO v_order_ids;
     CALL sp_auto_plan_routes(v_assigned, v_failed, v_results);
-    EXECUTE format(
-        'SELECT COUNT(*) FROM orders WHERE status = ''распределен'' AND order_id::text = ANY(%s::text[])',
-        v_order_ids
-    ) INTO v_order_count_changed;
+    EXECUTE 'SELECT COUNT(*) FROM orders WHERE status = ''распределен'' AND order_id::text = ANY($1)'
+        INTO v_order_count_changed USING v_order_ids;
     IF v_order_count_changed >= 0 THEN
         IF v_assigned > 0 AND v_order_count_changed > 0 THEN
             RAISE NOTICE '[PASSED] P2-02: Назначенные заказы сменили статус на ''распределен'' (% из %)', v_order_count_changed, v_assigned;
@@ -161,6 +159,6 @@ END $$;
 
 \echo ''
 \echo '========================================'
-\echo '  PROCEDURES TEST SUITE COMPLETE'
+\echo '  PROCEDURE 2 TEST SUITE COMPLETE'
 \echo '========================================'
 \echo ''

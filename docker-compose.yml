@@ -2,7 +2,7 @@ services:
   logitrans-db:
     image: postgres:17
     container_name: logitrans_postgres
-    
+
     restart: always
     environment:
       POSTGRES_DB: ${DB_NAME:-logitrans_db}
@@ -15,6 +15,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./sql/init:/docker-entrypoint-initdb.d:ro
+      - ./tests:/tests:ro
+      - ./sql/queries:/queries:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-logitrans_db}"]
       interval: 5s
@@ -22,7 +24,6 @@ services:
       retries: 5
     networks:
       - logitrans-network
-
 
   pgadmin:
     image: dpage/pgadmin4:latest

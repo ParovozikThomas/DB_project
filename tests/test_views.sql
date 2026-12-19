@@ -49,7 +49,7 @@ END $$;
 DO $$
 DECLARE v_urgent_order_count INTEGER;
 BEGIN
-    EXECUTE 'SELECT COUNT(*) FROM v_optimal_order_truck_assignment ooa INNER JOIN orders o ON o.order_id = ooo.order_id WHERE o.is_urgent = TRUE' INTO v_urgent_order_count;
+    EXECUTE 'SELECT COUNT(*) FROM v_optimal_order_truck_assignment ooa INNER JOIN orders o ON o.order_id = ooa.order_id WHERE o.is_urgent = TRUE' INTO v_urgent_order_count;
     IF v_urgent_order_count IS NOT NULL THEN
         RAISE NOTICE '[PASSED] V3-05: Срочные заказы присутствуют в оптимизации';
     ELSE

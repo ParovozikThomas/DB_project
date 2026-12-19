@@ -1,5 +1,5 @@
 \echo '========================================'
-\echo '  TEST SUITE: QUERIES'
+\echo '  TEST SUITE: QUERIES 1 AND 3'
 \echo '========================================'
 
 DO $$
@@ -106,7 +106,7 @@ BEGIN
         'SELECT r.route_id, r.name AS route_name, r.origin_point, r.destination_point,' ||
         ' r.planned_duration_min,' ||
         ' ROUND(AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0), 2),' ||
-        ' ROUND(((AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0) - r.planned_duration_min) / r.planned_duration_min * 100.0), 2)' ||
+        ' ROUND(((AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0) - r.planned_duration_min) / r.planned_duration_min * 100.0), 2) AS exceedance_pct' ||
         ' FROM routes r' ||
         ' INNER JOIN trips t ON t.route_id = r.route_id' ||
         ' WHERE t.trip_status = ''завершен''' ||
@@ -115,7 +115,7 @@ BEGIN
         ' ORDER BY exceedance_pct DESC) sub'
     INTO v_count;
     IF v_count >= 2 THEN
-        RAISE NOTICE '[PASSED] Q3-01: Запрос возвращает % маршрутов с превышением >30%', v_count;
+        RAISE NOTICE '[PASSED] Q3-01: Запрос возвращает % маршрутов с превышением >30%%', v_count;
     ELSE
         RAISE NOTICE '[FAILED] Q3-01: Ожидалось >=2 маршрута, получено: %', v_count;
     END IF;
@@ -127,7 +127,7 @@ BEGIN
     EXECUTE 'SELECT COUNT(*) FROM (' ||
         'SELECT r.route_id, r.name,' ||
         ' ROUND(AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0), 2),' ||
-        ' ROUND(((AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0) - r.planned_duration_min) / r.planned_duration_min * 100.0), 2)' ||
+        ' ROUND(((AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0) - r.planned_duration_min) / r.planned_duration_min * 100.0), 2) AS exceedance_pct' ||
         ' FROM routes r' ||
         ' INNER JOIN trips t ON t.route_id = r.route_id' ||
         ' WHERE t.trip_status = ''завершен''' ||
@@ -137,21 +137,21 @@ BEGIN
         ' WHERE route_id = 5'
     INTO v_count;
     IF v_count = 0 THEN
-        RAISE NOTICE '[PASSED] Q3-02: Маршрут с превышением <30% не попал в результат (0 строк)';
+        RAISE NOTICE '[PASSED] Q3-02: Маршрут с превышением <30%% не попал в результат (0 строк)';
     ELSE
-        RAISE NOTICE '[FAILED] Q3-02: Маршрут с превышением <30% попал в результат (% строк)', v_count;
+        RAISE NOTICE '[FAILED] Q3-02: Маршрут с превышением <30%% попал в результат (% строк)', v_count;
     END IF;
 END $$;
 
 DO $$
 DECLARE v_min_exceedance NUMERIC;
 BEGIN
-    EXECUTE 'SELECT MIN(ROUND(((AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0) - r.planned_duration_min) / r.planned_duration_min * 100.0), 2))' ||
+    EXECUTE 'SELECT MIN(exceedance_pct) FROM (SELECT ROUND(((AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0) - r.planned_duration_min) / r.planned_duration_min * 100.0), 2) AS exceedance_pct' ||
         ' FROM routes r' ||
         ' INNER JOIN trips t ON t.route_id = r.route_id' ||
         ' WHERE t.trip_status = ''завершен''' ||
         ' GROUP BY r.route_id, r.planned_duration_min' ||
-        ' HAVING AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0) > r.planned_duration_min * 1.3'
+        ' HAVING AVG(EXTRACT(EPOCH FROM (COALESCE(t.actual_end_time, t.planned_end_time) - t.start_time)) / 60.0) > r.planned_duration_min * 1.3) sub'
     INTO v_min_exceedance;
     IF v_min_exceedance IS NOT NULL AND v_min_exceedance > 30 THEN
         RAISE NOTICE '[PASSED] Q3-03: Минимальное превышение в результате: %.%% (>30%%)', v_min_exceedance;
@@ -181,6 +181,6 @@ END $$;
 
 \echo ''
 \echo '========================================'
-\echo '  QUERIES TEST SUITE COMPLETE'
+\echo '  QUERIES 1 AND 3 TEST SUITE COMPLETE'
 \echo '========================================'
 \echo ''

@@ -120,13 +120,14 @@ pending_orders AS (
 compatibility AS (
     SELECT 
         po.order_id,
+        po.cargo_weight_kg,
+        po.cargo_volume_m3,
         at.truck_id,
         at.plate_number,
         at.payload_capacity_kg,
-        at.cargo_volume_m3,
+        at.cargo_volume_m3 AS truck_cargo_volume_m3,
         CASE WHEN at.payload_capacity_kg >= po.cargo_weight_kg THEN TRUE ELSE FALSE END AS fits_by_weight,
         CASE WHEN at.cargo_volume_m3 >= po.cargo_volume_m3 THEN TRUE ELSE FALSE END AS fits_by_volume,
-        CASE WHEN at.required_license_cat = po.required_license_cat THEN TRUE ELSE FALSE END AS fits_by_license,
         (at.payload_capacity_kg - po.cargo_weight_kg) / NULLIF(at.payload_capacity_kg, 0) * 0.4 +
         (at.cargo_volume_m3 - po.cargo_volume_m3) / NULLIF(at.cargo_volume_m3, 0) * 0.3 +
         CASE WHEN po.is_urgent THEN 0.3 ELSE 0.7 END AS fit_score

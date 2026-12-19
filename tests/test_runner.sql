@@ -2,27 +2,28 @@
 \echo '  LogiTrans SQL Test Suite'
 \echo '========================================'
 \echo ''
-\echo 'Старт: ' || CURRENT_TIMESTAMP
-\echo ''
-
-\echo '>>> Шаг 1: Тестовые данные...'
+\echo '>>> Шаг 1: тестовые данные (test_data_setup.sql)...'
 \i 'test_data_setup.sql'
 \echo ''
-
-\echo '>>> Шаг 2: Тесты запросов...'
-\i 'test_queries.sql'
+\echo '>>> Шаг 2: тесты запросов №1 и №3 (test_queries_1_3.sql)...'
+\i 'test_queries_1_3.sql'
 \echo ''
-
-\echo '>>> Шаг 3: Тесты представлений...'
+\echo '>>> Шаг 3: тесты представлений №1, №2, №3 (test_views.sql)...'
 \i 'test_views.sql'
 \echo ''
-
-\echo '>>> Шаг 4: Тесты процедур...'
-\i 'test_procedures.sql'
+\echo '>>> Шаг 4: тесты процедуры №2 (test_procedure_2.sql)...'
+\i 'test_procedure_2.sql'
 \echo ''
-
+\echo ''
+\echo '>>> Шаг 5:Дополнительные тестовые данные (test_data_setup_additional.sql)...'
+\i 'test_data_setup_additional.sql'
+\echo ''
+\echo '>>> Шаг 6: тесты запросов №2 и №4 (test_queries_2_4.sql)...'
+\i 'test_queries_2_4.sql'
+\echo ''
+\echo '>>> Шаг 7: тесты процедуры №1 (test_procedure_1.sql)...'
+\i 'test_procedure_1.sql'
 \echo '========================================'
 \echo '  ALL TESTS COMPLETE'
 \echo '========================================'
 \echo ''
-\echo 'Финиш: ' || CURRENT_TIMESTAMP
